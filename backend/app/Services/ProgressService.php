@@ -250,7 +250,7 @@ class ProgressService
         });
         $budgeted = round($rows->sum('budgetedAmount'), 2);
         $executed = round($rows->sum('executedAmount'), 2);
-        $forecast = $this->forecast->calculate($project);
+        $forecast = $this->forecast->calculate($project, $approved);
         $this->notices->risks($project, $forecast['alerts']);
         $forecast['alerts'] = array_values($forecast['alerts']);
         return ['forecast' => $forecast, 'budgetedAmount' => $budgeted, 'executedAmount' => $executed, 'executedPercent' => $this->percent($executed, $budgeted), 'categories' => $rows->all()];
