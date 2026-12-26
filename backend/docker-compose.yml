@@ -1,0 +1,121 @@
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME:-arsiden}-laravel:local
+  restart: unless-stopped
+  init: true
+  stop_signal: SIGTERM
+  pull_policy: never
+  environment: &app-env
+    APP_ENV: local
+    APP_NAME: ARSIDEN
+    APP_DEBUG: 'false'
+    APP_KEY: ${APP_KEY:?Configura backend/.env}
+    APP_URL: ${APP_URL:-http://localhost:3000}
+    LOG_CHANNEL: stderr
+    MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Configura MFA_ENCRYPTION_KEY}
+    DB_CONNECTION: pgsql
+    DB_HOST: database
+    DB_DATABASE: architecture
+    DB_USERNAME: architecture
+    DB_PASSWORD: ${DB_PASSWORD:-architecture}
+    CACHE_STORE: redis
+    REDIS_HOST: redis
+    QUEUE_CONNECTION: failover
+    FILESYSTEM_DISK: s3
+    AWS_DEFAULT_REGION: us-east-1
+    AWS_ENDPOINT: http://objects:8333
+    AWS_USE_PATH_STYLE_ENDPOINT: 'true'
+    AWS_BUCKET: arsiden
+    AWS_ACCESS_KEY_ID: arsiden-local
+    AWS_SECRET_ACCESS_KEY: ${LOCAL_STORAGE_SECRET:?Configura LOCAL_STORAGE_SECRET}
+    EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+  depends_on:
+    api:
+      condition: service_healthy
+  user: www-data
+
+services:
+  api:
+    <<: *app
+    build: .
+    user: root
+    pull_policy: missing
+    environment:
+      <<: *app-env
+      TOKEN_TTL_MINUTES: ${TOKEN_TTL_MINUTES:-15}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8081,http://localhost:19006}
+      BOOTSTRAP_ARCHITECT_EMAIL: ${BOOTSTRAP_ARCHITECT_EMAIL:-}
+      BOOTSTRAP_ARCHITECT_NAME: ${BOOTSTRAP_ARCHITECT_NAME:-}
+      BOOTSTRAP_ARCHITECT_PASSWORD: ${BOOTSTRAP_ARCHITECT_PASSWORD:-}
+    ports:
+      - '${API_BIND:-127.0.0.1}:${API_PORT:-3000}:8000'
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      objects:
+        condition: service_started
+    healthcheck:
+      test: ['CMD-SHELL', 'php -r "exit(@file_get_contents(\"http://127.0.0.1:8000/api/health\") === false ? 1 : 0);"']
+      interval: 10s
+      start_period: 15s
+      timeout: 3s
+      retries: 10
+  worker:
+    <<: *app
+    command: ['bash', 'docker/start.sh', 'worker', 'redis']
+    stop_grace_period: 130s
+  backup-worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      CACHE_STORE: database
+    command: ['bash', 'docker/start.sh', 'worker', 'database']
+    stop_grace_period: 130s
+  scheduler:
+    <<: *app
+    environment:
+      <<: *app-env
+      CACHE_STORE: database
+    command: ['bash', 'docker/start.sh', 'scheduler']
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: architecture
+      POSTGRES_USER: architecture
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-architecture}
+    ports:
+      - '127.0.0.1:${LOCAL_DB_PORT:-5433}:5432'
+    volumes:
+      - architecture_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U architecture -d architecture']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes:
+      - queue_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  objects:
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    environment:
+      AWS_ACCESS_KEY_ID: arsiden-local
+      AWS_SECRET_ACCESS_KEY: ${LOCAL_STORAGE_SECRET:?Configura LOCAL_STORAGE_SECRET}
+      S3_BUCKET: arsiden
+    volumes:
+      - private_files:/data
+
+volumes:
+  architecture_postgres:
+  queue_data:
+  private_files:
