@@ -26,6 +26,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/auth/mfa/enable', [MfaController::class, 'enable']);
     Route::post('/auth/mfa/disable', [MfaController::class, 'disable']);
 
+    Route::get('/backup', \App\Http\Controllers\BackupController::class)->middleware(['role:architect', 'throttle:3,1']);
     Route::get('/crew', [CrewController::class, 'index']);
     Route::get('/crew/{memberId}', [CrewController::class, 'show'])->whereUuid('memberId');
     Route::post('/crew', [CrewController::class, 'store'])->middleware('throttle:90,1');
