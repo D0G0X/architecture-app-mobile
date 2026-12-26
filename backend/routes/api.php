@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BudgetController;
+use App\Http\Controllers\CrewController;
 use App\Http\Controllers\DocumentImportController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\IncidentController;
@@ -24,6 +25,10 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/auth/mfa/setup', [MfaController::class, 'setup']);
     Route::post('/auth/mfa/enable', [MfaController::class, 'enable']);
     Route::post('/auth/mfa/disable', [MfaController::class, 'disable']);
+
+    Route::get('/crew', [CrewController::class, 'index']);
+    Route::get('/crew/{memberId}', [CrewController::class, 'show'])->whereUuid('memberId');
+    Route::post('/crew', [CrewController::class, 'store'])->middleware('throttle:90,1');
 
     Route::get('/projects/assigned', [ProjectController::class, 'assigned'])->middleware('role:resident');
     Route::get('/projects/overview', [ProjectController::class, 'overview'])->middleware('role:architect');

@@ -71,6 +71,12 @@ class BudgetService
                     throw new ConflictHttpException('No se puede eliminar un presupuesto con actividad registrada.');
                 }
             }
+            $assignments = DB::table('crew_assignments')->where('projectId', $project->id)->select('id');
+            foreach (['crew_tasks', 'crew_payments'] as $table) {
+                if (DB::table($table)->whereIn('assignmentId', $assignments)->exists()) {
+                    throw new ConflictHttpException('Hay tareas o pagos vinculados al presupuesto.');
+                }
+            }
             $budget->delete();
         });
     }

@@ -166,7 +166,7 @@ class ForecastService
         $alerts = [];
         if ($budget <= 0) return $alerts;
         if ($costs['balance'] < 0) {
-            $alerts['over'] = 'Las compras aprobadas superan el presupuesto.';
+            $alerts['over'] = 'Los gastos aprobados superan el presupuesto.';
         } elseif ($costs['projectedOverrun'] > 0) {
             $alerts['cost'] = 'Si se mantiene el gasto por avance, se superará el presupuesto.';
         }
