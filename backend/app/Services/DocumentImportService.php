@@ -37,7 +37,11 @@ final class DocumentImportService
         });
         try {
             $this->files->put($import->objectKey, $file->getRealPath());
-            Bus::dispatch(new ReadDocument($import->id));
+            if ($kind === DocumentImport::RECEIPT && ($options['mode'] ?? null) === 'photo') {
+                $import->update(['state' => 'ready', 'result' => ['items' => [], 'receiptToken' => $import->id]]);
+            } else {
+                Bus::dispatch(new ReadDocument($import->id));
+            }
         } catch (Throwable $error) {
             DocumentImport::whereKey($import->id)->where('state', 'pending')->update(['state' => 'failed']);
             report($error);

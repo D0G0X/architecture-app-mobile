@@ -61,6 +61,7 @@ final class ArchitectBackup
             'budget_categories' => $categories, 'budget_items' => $linked('budget_items', 'categoryId', $categories),
             'budget_sources' => $rows('budget_sources')->whereNotNull('budgetId'),
             'progress_reports' => $reports, 'progress_report_versions' => $versions,
+            'progress_worker_allocations' => $linked('progress_worker_allocations', 'versionId', $versions),
             'progress_reviews' => $linked('progress_reviews', 'reportId', $reports),
             'progress_photos' => $linked('progress_photos', 'versionId', $versions),
             'project_incidents' => $rows('project_incidents'),

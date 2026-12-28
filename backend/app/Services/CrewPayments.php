@@ -4,58 +4,130 @@ namespace App\Services;
 
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Messages;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
-class CrewPayments
+final class CrewPayments
 {
-    public function __construct(private ExpenseService $expenses, private SiteNoticeService $notices)
+    private const OPEN = ['prepared', 'reported'];
+
+    public function __construct(private readonly SiteNoticeService $notices)
     {
     }
 
     public function apply(User $user, Project $project, string $id, string $name, string $today, array $data): void
     {
-        $action = $data['action'];
-        abort_unless($action === 'deliver' || $user->isArchitect(), 403);
-        if ($action === 'prepare') {
-            abort_if($today < $project->startDate->toDateString(), 422, 'Espera al inicio de la obra para preparar el pago.');
-            $this->prepare($project, $id, $data);
-            return;
-        }
-        $query = DB::table('crew_payments')->where('assignmentId', $id)->where('id', $data['paymentId']);
-        $payment = $query->lockForUpdate()->first();
-        abort_unless($payment && in_array($payment->status, ['prepared', 'reported'], true), 409, 'El pago ya se resolvió o no está disponible.');
-        if ($action === 'deliver') {
-            abort_unless($payment->status === 'prepared', 409, 'Entrega ya informada.');
-            $query->update(['status' => 'reported', 'deliveredBy' => $user->id, 'deliveredOn' => $today]);
-            $this->notices->add($project, 'delivery-'.$payment->id, 'crew', 'Entrega de pago por confirmar · '.$name);
-        } elseif ($action === 'cancel') {
-            $query->update(['status' => 'cancelled']);
-        } elseif ($action === 'confirm') {
-            $this->confirm($user, $project, $payment, $name, $today);
-        }
+        $row = ['assignmentId' => $id, 'name' => $name] + $data;
+        $this->process($user, $project, [$row], ['date' => $today] + $data);
     }
 
-    private function prepare(Project $project, string $id, array $data): void
+    public function process(User $user, Project $project, array $rows, array $batch): void
+    {
+        $action = $batch['action'];
+        $date = $batch['date'];
+        abort_unless($user->isArchitect() || ($user->isResident() && $action === 'deliver'), 403, Messages::CREW_PAY_FORBIDDEN);
+        if ($action !== 'cancel') {
+            abort_if($date < $project->startDate->toDateString()
+                || ($action !== 'prepare' && $date > now('America/Guayaquil')->toDateString()), 422, Messages::CREW_PAY_DATE);
+        }
+        if (in_array($action, ['prepare', 'pay'], true)) {
+            $this->prepare($project, $rows, $batch['categoryId'], $date);
+            if ($action === 'prepare') return;
+            foreach ($rows as $i => $row) $rows[$i]['paymentId'] = $row['id'];
+        }
+
+        $payments = $this->resolve($rows, $action, $date);
+        match ($action) {
+            'deliver' => $this->deliver($user, $project, $payments, $batch),
+            'cancel' => DB::table('crew_payments')->whereIn('id', $payments->pluck('id'))->update(['status' => 'cancelled']),
+            'pay', 'confirm' => $this->confirm($user, $project, $payments, $date),
+            default => abort(422, Messages::CREW_PAY_INVALID),
+        };
+    }
+
+    private function prepare(Project $project, array $rows, string $categoryId, string $date): void
     {
         $category = DB::table('budget_categories as c')->join('budgets as b', 'b.id', '=', 'c.budgetId')
-            ->where('b.projectId', $project->id)->where('c.id', $data['categoryId'])->first();
-        abort_unless($category, 422, 'Selecciona una categoría de esta obra.');
-        $open = DB::table('crew_payments')->where('assignmentId', $id)->whereIn('status', ['prepared', 'reported'])->exists();
-        abort_if($open, 409, 'Resuelve primero el pago pendiente de esta persona.');
-        abort_unless(DB::table('crew_payments')->insertOrIgnore(['id' => $data['id'], 'assignmentId' => $id,
-            'amount' => $data['amount'], 'categoryId' => $data['categoryId'], 'createdAt' => now()]), 409, 'Pago ya registrado.');
+            ->where('b.projectId', $project->id)->where('c.id', $categoryId)->exists();
+        abort_unless($category, 422, Messages::CREW_PAY_CATEGORY);
+
+        $ids = array_column($rows, 'assignmentId');
+        $open = DB::table('crew_payments')->whereIn('assignmentId', $ids)->whereIn('status', self::OPEN)->exists();
+        abort_if($open, 409, Messages::CREW_PAY_PENDING);
+        $this->rejectDuplicates(array_fill_keys($ids, $date));
+
+        $payments = array_map(fn ($row) => [
+            'id' => $row['id'], 'assignmentId' => $row['assignmentId'], 'categoryId' => $categoryId,
+            'amount' => $row['amount'], 'createdAt' => now(), 'scheduledOn' => $date,
+        ], $rows);
+        $count = DB::table('crew_payments')->insertOrIgnore($payments);
+        abort_if($count !== count($rows), 409, Messages::CREW_PAY_CONFLICT);
     }
 
-    private function confirm(User $user, Project $project, object $payment, string $name, string $today): void
+    private function resolve(array $rows, string $action, string $date): Collection
     {
-        $date = $payment->deliveredOn ?? $today;
-        $expense = $this->expenses->create($user, $project->id, [
-            'description' => 'Mano de obra · '.$name, 'categoryId' => $payment->categoryId,
-            'amount' => $payment->amount, 'spentAt' => $date,
+        $people = collect($rows)->keyBy('assignmentId');
+        $payments = DB::table('crew_payments')->whereIn('assignmentId', $people->keys())
+            ->whereIn('id', array_column($rows, 'paymentId'))->whereIn('status', self::OPEN)
+            ->orderBy('id')->lockForUpdate()->get();
+        abort_if($payments->count() !== count($rows), 409, Messages::CREW_PAY_UNAVAILABLE);
+
+        $dates = [];
+        foreach ($payments as $payment) {
+            $person = $people[$payment->assignmentId];
+            abort_if($payment->id !== strtolower($person['paymentId']), 409, Messages::CREW_PAY_UNAVAILABLE);
+            $payment->name = $person['name'];
+            if ($action === 'cancel') continue;
+            abort_if($action === 'deliver' && $payment->status !== 'prepared', 409, Messages::CREW_PAY_UNAVAILABLE);
+            abort_if($date < ($payment->deliveredOn ?? $payment->scheduledOn), 422, Messages::CREW_PAY_EARLY);
+            $dates[$payment->assignmentId] = $payment->deliveredOn ?? $date;
+        }
+        if ($action !== 'pay' && $dates) $this->rejectDuplicates($dates);
+
+        return $payments;
+    }
+
+    private function rejectDuplicates(array $dates): void
+    {
+        $paid = DB::table('crew_payments')->whereIn('assignmentId', array_keys($dates))->where('status', 'confirmed')
+            ->whereIn('deliveredOn', array_unique($dates))->get(['assignmentId', 'deliveredOn']);
+        abort_if($paid->contains(fn ($row) => $dates[$row->assignmentId] === $row->deliveredOn), 409, Messages::CREW_PAY_DUPLICATE);
+    }
+
+    private function deliver(User $user, Project $project, Collection $payments, array $batch): void
+    {
+        DB::table('crew_payments')->whereIn('id', $payments->pluck('id'))->update([
+            'status' => 'reported', 'deliveredBy' => $user->id, 'deliveredOn' => $batch['date'],
         ]);
-        DB::table('crew_payments')->where('id', $payment->id)->update([
-            'expenseId' => $expense['id'], 'status' => 'confirmed',
-            'deliveredOn' => $date, 'deliveredBy' => $payment->deliveredBy ?? $user->id,
-        ]);
+        $message = $payments->count() === 1
+            ? sprintf(Messages::CREW_PAY_DELIVERY, $payments->first()->name)
+            : sprintf(Messages::CREW_PAY_DELIVERIES, $payments->count());
+        $this->notices->add($project, 'delivery-'.$batch['id'], 'crew', $message);
+    }
+
+    private function confirm(User $user, Project $project, Collection $payments, string $date): void
+    {
+        $expenses = [];
+        $confirmed = [];
+        foreach ($payments as $payment) {
+            $payment->expenseId = (string) Str::uuid();
+            $payment->status = 'confirmed';
+            $payment->deliveredOn ??= $date;
+            $payment->deliveredBy ??= $user->id;
+            $expenses[] = [
+                'id' => $payment->expenseId, 'projectId' => $project->id,
+                'budgetCategoryId' => $payment->categoryId, 'createdById' => $user->id, 'reviewedById' => $user->id,
+                'description' => sprintf(Messages::CREW_PAY_WAGES, $payment->name), 'amount' => $payment->amount,
+                'spentAt' => $payment->deliveredOn, 'status' => 'approved', 'createdAt' => now(), 'reviewedAt' => now(),
+            ];
+            unset($payment->name);
+            $confirmed[] = (array) $payment;
+        }
+
+        DB::table('expenses')->insert($expenses);
+        DB::table('crew_payments')->upsert($confirmed, ['id'], ['expenseId', 'status', 'deliveredOn', 'deliveredBy']);
+        $this->notices->refresh($project);
     }
 }

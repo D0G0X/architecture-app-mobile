@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\ProgressWorkersRequest;
 use App\Services\ProgressService;
 use App\Support\ApiResponse;
 use App\Support\PhotoResponse;
@@ -14,7 +15,7 @@ class ProgressController extends Controller
     {
     }
 
-    public function store(Request $request, string $projectId): JsonResponse
+    public function store(ProgressWorkersRequest $request, string $projectId): JsonResponse
     {
         $input = $request->validate([
             'id' => ['required', 'uuid'], 'budgetItemId' => ['required', 'uuid'],
@@ -29,7 +30,7 @@ class ProgressController extends Controller
             'recordedAt.date' => 'Usa una fecha y hora válidas.', 'notes.max' => 'La observación supera la longitud permitida.',
             'photos.max' => 'Una planilla puede tener hasta seis fotografías.', 'photos.*.mimetypes' => 'Solo se permiten fotografías JPG, PNG o WEBP.',
         ]);
-        $this->progress->create($this->project($request, $projectId), $request->user(), $request->header('Idempotency-Key'), $input, $request->file('photos', []));
+        $this->progress->create($this->project($request, $projectId), $request->user(), $request->header('Idempotency-Key'), $input + $request->validated(), $request->file('photos', []));
         return ApiResponse::success(null, $request->user()->isArchitect() ? 'Avance registrado.' : 'Planilla enviada a revisión.', 201);
     }
 
@@ -80,7 +81,7 @@ class ProgressController extends Controller
         return ApiResponse::success($this->progress->financialSummary($this->project($request, $projectId)));
     }
 
-    public function update(Request $request, string $projectId, string $progressId): JsonResponse
+    public function update(ProgressWorkersRequest $request, string $projectId, string $progressId): JsonResponse
     {
         $input = $request->validate([
             'version' => 'required|integer|min:1', 'quantity' => ['sometimes', 'numeric', 'gt:0', 'decimal:0,4'], 'recordedAt' => ['sometimes', 'date'],
@@ -88,11 +89,11 @@ class ProgressController extends Controller
             'removedPhotoIds.*' => ['uuid'], 'photos' => ['sometimes', 'array', 'max:6'],
             'photos.*' => ['file', 'max:5120', 'mimetypes:image/jpeg,image/png,image/webp'],
         ]);
-        $this->progress->update($this->project($request, $projectId), $progressId, $request->user(), $input, $request->file('photos', []));
+        $this->progress->update($this->project($request, $projectId), $progressId, $request->user(), $input + $request->validated(), $request->file('photos', []));
         return ApiResponse::success(null, 'Corrección guardada y enviada a revisión.');
     }
 
-    public function rectify(Request $request, string $projectId, string $progressId): JsonResponse
+    public function rectify(ProgressWorkersRequest $request, string $projectId, string $progressId): JsonResponse
     {
         $input = $request->validate([
             'reason' => ['required', 'string', 'min:2', 'max:2000'], 'version' => 'required|integer|min:1', 'quantity' => ['sometimes', 'numeric', 'gt:0', 'decimal:0,4'],
@@ -100,7 +101,7 @@ class ProgressController extends Controller
             'removedPhotoIds' => ['sometimes', 'array'], 'removedPhotoIds.*' => ['uuid'],
             'photos' => ['sometimes', 'array', 'max:6'], 'photos.*' => ['file', 'max:5120', 'mimetypes:image/jpeg,image/png,image/webp'],
         ], ['reason.required' => 'Escribe el motivo de la rectificación.', 'reason.min' => 'Escribe el motivo de la rectificación.']);
-        $this->progress->rectify($this->project($request, $projectId), $progressId, $request->user(), $input, $request->file('photos', []));
+        $this->progress->rectify($this->project($request, $projectId), $progressId, $request->user(), $input + $request->validated(), $request->file('photos', []));
         return ApiResponse::success(null, 'Rectificación enviada a revisión.', 201);
     }
 

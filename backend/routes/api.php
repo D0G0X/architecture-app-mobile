@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CrewController;
+use App\Http\Controllers\CrewPaymentController;
 use App\Http\Controllers\DocumentImportController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\IncidentController;
@@ -27,6 +28,10 @@ Route::middleware('auth:sanctum')->group(function (): void {
     Route::post('/auth/mfa/disable', [MfaController::class, 'disable']);
 
     Route::get('/backup', \App\Http\Controllers\BackupController::class)->middleware(['role:architect', 'throttle:3,1']);
+    Route::get('/projects/{projectId}/crew-payments', [CrewPaymentController::class, 'index'])->whereUuid('projectId');
+    Route::post('/projects/{projectId}/crew-payments', [CrewPaymentController::class, 'store'])
+        ->whereUuid('projectId')->middleware('throttle:30,1');
+
     Route::get('/crew', [CrewController::class, 'index']);
     Route::get('/crew/{memberId}', [CrewController::class, 'show'])->whereUuid('memberId');
     Route::post('/crew', [CrewController::class, 'store'])->middleware('throttle:90,1');
@@ -80,6 +85,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
         ->whereUuid(['projectId', 'expenseId', 'receiptId']);
     Route::post('/projects/{projectId}/expenses/scan', [ExpenseController::class, 'scan'])->middleware('throttle:8,1');
     Route::post('/projects/{projectId}/expenses', [ExpenseController::class, 'store']);
+    Route::get('/projects/{projectId}/expenses/prices', [ExpenseController::class, 'prices'])->whereUuid('projectId')->middleware('role:architect');
     Route::get('/projects/{projectId}/expenses/summary', [ExpenseController::class, 'summary'])->middleware('role:architect');
     Route::get('/projects/{projectId}/expenses', [ExpenseController::class, 'index']);
     Route::post('/projects/{projectId}/expenses/{expenseId}/review', [ExpenseController::class, 'review'])->middleware('role:architect');

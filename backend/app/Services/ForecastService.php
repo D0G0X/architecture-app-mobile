@@ -3,28 +3,21 @@
 namespace App\Services;
 
 use App\Models\Project;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 class ForecastService
 {
-    private const ZONE = 'America/Guayaquil';
-
     public function calculate(Project $project, ?array $approved = null): array
     {
-        $start = CarbonImmutable::parse($project->startDate->format('Y-m-d'), self::ZONE);
-        $today = CarbonImmutable::today(self::ZONE);
-        $extra = (int) DB::table('project_incidents')->where('projectId', $project->id)
-            ->where('status', 'budgeted')->sum('approvedAdditionalDays');
-        $duration = max(1, $project->durationDays + $extra);
-        $deadline = $start->addDays($duration - 1);
+        $extra = ProjectSchedule::extensions([$project->id]);
+        [$start, $today, $deadline, $duration] = ProjectSchedule::dates($project, (int) ($extra[$project->id] ?? 0));
         $elapsed = max(0, (int) $start->diffInDays($today, false) + 1);
         [$budget, $plan, $missing, $items] = $this->schedule($project->id);
         $daily = $this->earned($project->id)->filter(fn ($value, $day) => $day <= $today->toDateString());
         $actual = round($daily->sum(), 2);
         $costs = $this->costs($project->id, $budget, $actual);
         $series = $this->series($start, $today, $plan, $daily);
-        $planned = round($this->plannedToDate($this->planPosition($start, $today), $plan), 2);
+        $planned = round(ProjectSchedule::plannedToDate(ProjectSchedule::planPosition($start, $today), $plan), 2);
         if ($plan && ! $missing && $today >= $deadline) $planned = $budget;
         $gap = $plan && ! $missing ? round($actual - $planned, 2) : null;
         $speed = $this->speed($daily, $today, $elapsed, $budget, $actual);
@@ -60,8 +53,8 @@ class ForecastService
         foreach ($items as $item) {
             $total = round($item->quantity * $item->unitPrice, 2);
             $budget += $total;
-            $plan = json_decode($item->plan ?? '[]', true);
-            if (! is_array($plan) || ! array_is_list($plan) || ! $plan || abs(array_sum($plan) - $total) > 0.011) {
+            $plan = ProjectSchedule::monthly($item->plan, $total);
+            if ($plan === null) {
                 $missing++;
                 continue;
             }
@@ -86,22 +79,6 @@ class ForecastService
             ->groupByRaw('1')->orderBy('day')->pluck('earned', 'day');
     }
 
-    private function planPosition($start, $today): array
-    {
-        $month = max(0, 12 * ($today->year - $start->year) + $today->month - $start->month);
-        if ($month > 0 && $today < $start->addMonthsNoOverflow($month)) $month--;
-        $from = $start->addMonthsNoOverflow($month);
-        $until = $start->addMonthsNoOverflow($month + 1);
-        $fraction = $from->diffInDays($today->addDay(), false) / $from->diffInDays($until);
-        return [$month, min(1, max(0, $fraction))];
-    }
-
-    private function plannedToDate(array $position, array $plan): float
-    {
-        [$month, $fraction] = $position;
-        return array_sum(array_slice($plan, 0, $month)) + ($plan[$month] ?? 0) * $fraction;
-    }
-
     private function recovery($items, array $approved, $start, $today, $deadline): array
     {
         $targets = [];
@@ -109,7 +86,7 @@ class ForecastService
         $positions = [];
         for ($offset = 0; $offset < $days; $offset++) {
             $date = $today->addDays($offset);
-            $positions[] = $date->equalTo($deadline) ? null : $this->planPosition($start, $date);
+            $positions[] = $date->equalTo($deadline) ? null : ProjectSchedule::planPosition($start, $date);
         }
         foreach ($items as $item) {
             $price = (float) $item->unitPrice;
@@ -119,7 +96,7 @@ class ForecastService
             $due = [];
             $total = array_sum($item->plan);
             foreach ($positions as $position) {
-                $unplanned = $position === null ? 0 : max(0, $total - $this->plannedToDate($position, $item->plan));
+                $unplanned = $position === null ? 0 : max(0, $total - ProjectSchedule::plannedToDate($position, $item->plan));
                 $due[] = round(max(0, $remaining - $unplanned / $price), 4);
             }
             if (max($due) > 0) {

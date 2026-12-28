@@ -14,8 +14,10 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class ProjectService
 {
-    public function __construct(private readonly DashboardCache $cache)
-    {
+    public function __construct(
+        private readonly DashboardCache $cache,
+        private readonly PhysicalPerformanceService $performance,
+    ) {
     }
 
     public function create(User $owner, array $input): array
@@ -180,7 +182,15 @@ class ProjectService
 
     private function projectList(Builder $query): array
     {
-        return $query->latest('createdAt')->get(['id', 'name', 'location', 'status'])->toArray();
+        $fields = ['id', 'name', 'location', 'status'];
+        $projects = $query->latest('createdAt')->get([...$fields, 'startDate', 'durationDays']);
+        $metrics = $this->performance->forActiveProjects($projects);
+
+        return $projects->toBase()->map(function (Project $project) use ($fields, $metrics) {
+            $row = $project->only($fields);
+            if (isset($metrics[$project->id])) $row['performance'] = $metrics[$project->id];
+            return $row;
+        })->sortBy(fn (array $row) => min(0, $row['performance']['gapPoints'] ?? 0))->values()->all();
     }
 
     private function findOwnedProjectIncludingArchived(User $owner, string $projectId): Project

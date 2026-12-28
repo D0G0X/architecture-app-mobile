@@ -50,7 +50,8 @@ return [
     |
     */
 
-    'expiration' => (int) env('TOKEN_TTL_MINUTES', 15),
+    // Los móviles también tienen un límite por inactividad en AppServiceProvider.
+    'expiration' => max(1, (int) env('MOBILE_SESSION_MAX_MINUTES', 7 * 24 * 60)),
 
     /*
     |--------------------------------------------------------------------------

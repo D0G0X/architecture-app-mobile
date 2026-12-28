@@ -23,7 +23,9 @@ class ProgressService
     public function __construct(
         private readonly SiteNoticeService $notices,
         private readonly ForecastService $forecast,
+        private readonly PhysicalPerformanceService $performance,
         private readonly EvidenceFiles $evidence,
+        private readonly ProgressWorkers $workers,
     ) {
     }
 
@@ -39,6 +41,7 @@ class ProgressService
             $this->invalid('id', 'La clave única no coincide con el identificador de la planilla.');
         }
         $this->validatePhotos($files);
+        if (isset($data['workers'])) $data['workers'] = $this->workers->normalize($data['workers']);
         $hash = $this->payloadHash($data, $files);
         $existing = ProgressReport::with(['project', 'author'])->find($data['id']);
         if ($existing) {
@@ -173,10 +176,11 @@ class ProgressService
     public function history(Project $project, string $reportId): array
     {
         $entry = $this->show($project, $reportId);
-        $versions = ProgressReportVersion::with(['author', 'photos:id,versionId,displayOrder,originId'])->where('reportId', $reportId)->orderBy('versionNumber')->get();
+        $versions = ProgressReportVersion::with(['author', 'workers', 'photos:id,versionId,displayOrder,originId'])->where('reportId', $reportId)->orderBy('versionNumber')->get();
         $reviews = ProgressReview::with(['reviewer', 'version.author'])->where('reportId', $reportId)->orderBy('createdAt')->get();
         $entry['versions'] = $versions->map(fn (ProgressReportVersion $version) => [
             'version' => $version->versionNumber, 'quantity' => (float) $version->quantity,
+            'workers' => $version->workers->toArray(),
             'recordedAt' => $version->recordedAt->toISOString(), 'notes' => $version->notes,
             'status' => $version->status, 'observation' => $version->observation, 'changeReason' => $version->changeReason,
             'createdBy' => ['id' => $version->author->id, 'fullName' => $version->author->fullName],
@@ -209,8 +213,11 @@ class ProgressService
         return ['project' => ['name' => $project->name, 'location' => $project->location,
             'latitude' => $project->latitude === null ? null : (float) $project->latitude,
             'longitude' => $project->longitude === null ? null : (float) $project->longitude,
-            'startDate' => $project->startDate->format('Y-m-d')],
-            'categories' => $categories->map(fn (BudgetCategory $category) => $this->summaryCategory($category, $approved, $claimed))->all()];
+            'hasSource' => DB::table('budget_sources')->where('projectId', $project->id)->whereNotNull('budgetId')->exists(),
+            'startDate' => $project->startDate->format('Y-m-d')]]
+            + $this->performance->detail($project, $categories, $approved,
+                $categories->map(fn (BudgetCategory $category) => $this->summaryCategory($category, $approved, $claimed))->all()
+            );
     }
 
     public function budgetItems(Project $project, ?string $exclude = null, ?string $itemId = null): array
@@ -311,6 +318,7 @@ class ProgressService
         if ($retained->count() + count($files) > self::PHOTO_LIMIT) {
             $this->invalid('photos', 'Una planilla puede tener hasta seis fotografías.');
         }
+        if (isset($data['workers'])) $data['workers'] = $this->workers->normalize($data['workers']);
         $version = $this->newVersion($report, $author, $data, $previous->versionNumber + 1, $previous, $reason, $quantity);
         foreach ($retained as $order => $photo) {
             ProgressPhoto::create([
@@ -332,13 +340,15 @@ class ProgressService
         if (strtotime((string) $recordedAt) > time() || strtotime((string) $recordedAt) < strtotime((string) $projectStart)) {
             $this->invalid('recordedAt', 'La fecha del avance debe estar dentro del período de la obra.');
         }
-        return ProgressReportVersion::create([
+        $version = ProgressReportVersion::create([
             'id' => (string) Str::uuid(), 'versionNumber' => $number, 'quantity' => round($quantity ?? (float) ($data['quantity'] ?? 0), 4),
             'recordedAt' => $recordedAt, 'notes' => array_key_exists('notes', $data) ? (trim($data['notes'] ?? '') ?: null) : $previous?->notes,
             'latitude' => $previous?->latitude ?? ($data['latitude'] ?? null), 'longitude' => $previous?->longitude ?? ($data['longitude'] ?? null),
             'status' => $author->isArchitect() ? 'approved' : 'pending', 'observation' => null, 'changeReason' => $reason,
             'reviewedById' => $author->isArchitect() ? $author->id : null, 'createdById' => $author->id, 'reviewedAt' => $author->isArchitect() ? now() : null, 'reportId' => $report->id, 'createdAt' => now(),
         ]);
+        $this->workers->save($report, $version, $data['workers'] ?? null, $previous);
+        return $version;
     }
 
     private function savePhotos(ProgressReportVersion $version, array $files): void
@@ -422,6 +432,7 @@ class ProgressService
             'latitude' => isset($data['latitude']) ? (float) $data['latitude'] : null,
             'longitude' => isset($data['longitude']) ? (float) $data['longitude'] : null,
         ];
+        if (isset($data['workers'])) $canonical['workers'] = $data['workers'];
         $context = hash_init('sha256');
         hash_update($context, json_encode($canonical, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         foreach ($files as $file) {
@@ -442,7 +453,7 @@ class ProgressService
     private function entryRelations(): array
     {
         return ['author', 'budgetItem', 'versions' => fn ($versions) => $versions->limit(1),
-            'versions.photos:id,versionId,displayOrder'];
+            'versions.workers', 'versions.photos:id,versionId,displayOrder'];
     }
 
     private function applyFilters(Builder $query, User $user, array $filters): void
@@ -458,6 +469,7 @@ class ProgressService
     {
         $version = $report->versions->sortByDesc('versionNumber')->first();
         return ['id' => $report->id, 'budgetItem' => ['id' => $report->budgetItem->id, 'code' => $report->budgetItem->code, 'description' => $report->budgetItem->description, 'unit' => $report->budgetItem->unit],
+            'workers' => $version->workers->toArray(),
             'recordedBy' => ['id' => $report->author->id, 'fullName' => $report->author->fullName], 'quantity' => (float) $version->quantity,
             'recordedAt' => $version->recordedAt->toISOString(), 'notes' => $version->notes, 'latitude' => $version->latitude === null ? null : (float) $version->latitude,
             'longitude' => $version->longitude === null ? null : (float) $version->longitude, 'photos' => $version->photos->map(fn ($photo) => ['id' => $photo->id, 'url' => "/projects/{$projectId}/progress/{$report->id}/photos/{$photo->id}"])->all(),

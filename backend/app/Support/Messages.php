@@ -68,6 +68,9 @@ final class Messages
     public const PROGRESS_REVIEWED = 'Revisión de planilla registrada.';
     public const PROGRESS_RETURNED = 'La planilla se devolvió al arquitecto para su corrección.';
     public const PROGRESS_UPDATED = 'Corrección guardada y enviada a revisión.';
+    public const WORKER_ALLOCATION_TOTAL = 'La suma de los aportes debe ser igual a la cantidad del avance. Revisa el reparto.';
+    public const WORKER_ALLOCATION_UNAVAILABLE = 'Selecciona trabajadores asignados a la obra y disponibles en la fecha del avance.';
+    public const WORKER_ALLOCATION_TASK = 'La tarea debe corresponder a la persona y al rubro de esta obra.';
     public const PROGRESS_VOIDED = 'Planilla anulada correctamente.';
     public const PROGRESS_DATE_INVALID = 'Usa una fecha y hora válidas.';
     public const PROGRESS_DATE_RANGE_INVALID = 'El rango de fechas no es válido.';
@@ -84,4 +87,20 @@ final class Messages
     public const EXPENSE_STATUS_INVALID = 'El gasto ya fue revisado.';
     public const EXPENSE_AMOUNT_INVALID = 'Ingresa un monto válido mayor a cero.';
     public const EXPENSE_REVIEW_REASON_REQUIRED = 'Escribe una observación para rechazar el gasto.';
+
+    public const CREW_PAY_INVALID = 'Revisa la fecha y los pagos. Selecciona de 1 a 100 trabajadores.';
+    public const CREW_PAY_CATEGORY = 'Selecciona una categoría de esta obra.';
+    public const CREW_PAY_DATE = 'Elige una fecha desde el inicio de la obra. Para una fecha futura, usa Preparar pagos.';
+    public const CREW_PAY_EARLY = 'La fecha debe ser igual o posterior a la programada o a la entrega ya informada.';
+    public const CREW_PAY_MEMBERS = 'Selecciona una sola vez a cada trabajador asignado a esta obra.';
+    public const CREW_PAY_AMOUNT = 'Ingresa un monto positivo con hasta dos decimales por trabajador.';
+    public const CREW_PAY_PENDING = 'Resuelve el pago pendiente antes de preparar otro para la misma persona.';
+    public const CREW_PAY_UNAVAILABLE = 'Uno de los pagos ya se resolvió o no corresponde a la persona seleccionada.';
+    public const CREW_PAY_DUPLICATE = 'Ya existe un pago confirmado para una de las personas en esa fecha.';
+    public const CREW_PAY_CONFLICT = 'Este identificador ya se utilizó en otro pago. Actualiza el calendario.';
+    public const CREW_PAY_FORBIDDEN = 'Solo el arquitecto puede preparar o confirmar pagos.';
+    public const CREW_PAY_SAVED = 'Pagos registrados correctamente.';
+    public const CREW_PAY_DELIVERY = 'Entrega de pago por confirmar · %s';
+    public const CREW_PAY_DELIVERIES = 'Entregas por confirmar · %d personas';
+    public const CREW_PAY_WAGES = 'Mano de obra · %s';
 }

@@ -36,6 +36,15 @@ class ProgressReportVersion extends UuidModel
         return $this->belongsTo(User::class, 'reviewedById');
     }
 
+    public function workers(): HasMany
+    {
+        return $this->hasMany(ProgressWorkerAllocation::class, 'versionId')
+            ->join('crew_assignments as a', 'a.id', '=', 'progress_worker_allocations.assignmentId')
+            ->join('crew_members as m', 'm.id', '=', 'a.memberId')
+            ->select(['versionId', 'a.memberId', 'm.name as fullName', 'quantity', 'taskId'])
+            ->orderBy('m.name')->orderBy('a.memberId');
+    }
+
     public function photos(): HasMany
     {
         return $this->hasMany(ProgressPhoto::class, 'versionId')->orderBy('displayOrder');

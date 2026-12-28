@@ -81,7 +81,9 @@ class ExpenseService
         }
         $isArchitect = $user->isArchitect();
         $items = array_map(fn ($line) => ['name' => trim($line['name']), 'quantity' => (float) $line['quantity'],
-            'unitPrice' => (float) $line['unitPrice']], $input['items'] ?? []);
+            'unitPrice' => (float) $line['unitPrice'],
+            ...isset($line['unit']) ? ['unit' => trim($line['unit'])] : [],
+        ], $input['items'] ?? []);
         $amount = $items ? $this->purchaseTotal($items) : round((float) $input['amount'], 2);
         return DB::transaction(function () use ($input, $user, $project, $category, $projectId, $isArchitect, $amount, $items) {
             $expense = Expense::query()->firstOrCreate(['id' => $input['id'] ?? (string) Str::uuid()], [
@@ -91,7 +93,7 @@ class ExpenseService
                 'createdById' => $user->id,
                 'reviewedById' => $isArchitect ? $user->id : null,
                 'description' => trim($input['description']),
-                'vendor' => trim($input['vendor'] ?? '') ?: null,
+                'vendor' => $input['vendor'] ?? null,
                 'amount' => $amount,
                 'spentAt' => $input['spentAt'],
                 'status' => $isArchitect ? 'approved' : 'pending',

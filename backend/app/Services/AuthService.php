@@ -44,7 +44,7 @@ class AuthService
 
     public function issueSession(User $user): array
     {
-        $ttl = (int) config('sanctum.expiration', 15);
+        $ttl = (int) config('sanctum.expiration');
         $token = $user->createToken('mobile', ['*'], now()->addMinutes($ttl));
 
         return [
